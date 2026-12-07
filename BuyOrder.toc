@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Buy Order
-## Notes: Buy-Orders fürs Auktionshaus mit Preis-Analyse. Data by Umbral Market (umbralmarket.com/forever).
-## Version: 1.1
+## Notes: Auction house buy orders with max price & budget, plus price analysis. Data by Umbral Market (umbralmarket.com/forever).
+## Version: 1.2
 ## SavedVariables: BuyOrderDB
 
 UmbralData.lua

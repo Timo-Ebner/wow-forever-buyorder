@@ -2,7 +2,7 @@
 --
 -- Ablauf:
 --   1. Orders anlegen: Item + Höchstpreis pro Stück + Budget (Gold).
---   2. "Scannen" sucht alle aktiven Orders im AH und baut eine Kauf-Warteschlange
+--   2. "Scan" sucht alle aktiven Orders im AH und baut eine Kauf-Warteschlange
 --      aus allen Angeboten <= Höchstpreis, solange das Restbudget reicht.
 --   3. "Kaufen" (Button oder Tastenbelegung) arbeitet die Warteschlange ab.
 --      Blizzard verlangt für jeden Kauf einen echten Klick/Tastendruck – ein Addon
@@ -13,7 +13,7 @@
 local ADDON_NAME = ...
 
 BINDING_HEADER_BUYORDER = "Buy Order"
-BINDING_NAME_BUYORDER_BUYNEXT = "Nächsten Kauf ausführen / Scannen"
+BINDING_NAME_BUYORDER_BUYNEXT = "Buy next / Scan"
 
 local COPPER_PER_GOLD = 10000
 local NUM_ROWS = 8
@@ -153,9 +153,9 @@ local function FinishScan()
 	state.current = nil
 	local n = #state.queue
 	if n == 0 then
-		Status("Scan fertig: nichts unter Höchstpreis gefunden.")
+		Status("Scan done: nothing at or below max price.")
 	else
-		Status(string.format("Scan fertig: %d Kauf-Schritt(e), gesamt %s.", n, Money(state.reserved)))
+		Status(string.format("Scan done: %d purchase step(s), total %s.", n, Money(state.reserved)))
 	end
 	Refresh()
 end
@@ -188,14 +188,14 @@ ScanStep = function()
 
 	local token = {}
 	state.current = { order = order, token = token }
-	Status(string.format("Scanne %d/%d: %s", state.scanIndex, #state.scanList, ItemName(order.itemID)))
+	Status(string.format("Scanning %d/%d: %s", state.scanIndex, #state.scanList, ItemName(order.itemID)))
 	Refresh()
 
 	C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(order.itemID), SORTS, true)
 
 	C_Timer.After(SEARCH_TIMEOUT, function()
 		if state.current and state.current.token == token then
-			Print("Keine Suchergebnisse für " .. ItemName(order.itemID) .. " (Timeout).")
+			Print("No search results for " .. ItemName(order.itemID) .. " (timeout).")
 			Advance()
 		end
 	end)
@@ -204,7 +204,7 @@ end
 -- observeAll: auch deaktivierte / ausgeschöpfte Orders abfragen (nur Preis-Erfassung)
 local function StartScan(observeAll)
 	if not ahOpen then
-		Print("Das Auktionshaus ist nicht geöffnet.")
+		Print("The auction house is not open.")
 		return
 	end
 	if state.scanning or state.pending then return end
@@ -221,7 +221,7 @@ local function StartScan(observeAll)
 		end
 	end
 	if #state.scanList == 0 then
-		Status("Keine aktiven Orders mit Restbudget.")
+		Status("No active orders with budget left.")
 		Refresh()
 		return
 	end
@@ -314,7 +314,7 @@ local function SetPending(action)
 			action.awaitQuote = nil
 			RemoveAction(action)
 			if state.quote and state.quote.action == action then state.quote = nil end
-			Status("Keine Antwort vom Server – Kauf übersprungen.")
+			Status("No response from server – purchase skipped.")
 			Refresh()
 		end
 	end)
@@ -322,15 +322,15 @@ end
 
 local function BuyNext()
 	if not ahOpen then
-		Print("Das Auktionshaus ist nicht geöffnet.")
+		Print("The auction house is not open.")
 		return
 	end
 	if state.scanning then
-		Status("Scan läuft noch …")
+		Status("Scan still running …")
 		return
 	end
 	if state.pending then
-		Status("Warte auf Antwort vom Server …")
+		Status("Waiting for server response …")
 		return
 	end
 
@@ -342,7 +342,7 @@ local function BuyNext()
 
 	if GetMoney() < a.total then
 		RemoveAction(a)
-		Status("Nicht genug Gold – Kauf übersprungen.")
+		Status("Not enough gold – purchase skipped.")
 		Refresh()
 		return
 	end
@@ -350,16 +350,16 @@ local function BuyNext()
 	if a.kind == "item" then
 		SetPending(a)
 		C_AuctionHouse.PlaceBid(a.auctionID, a.total)
-		Status("Kaufe " .. (a.link or ItemName(a.itemID)) .. " …")
+		Status("Buying " .. (a.link or ItemName(a.itemID)) .. " …")
 	elseif state.quote and state.quote.action == a then
 		SetPending(a)
 		C_AuctionHouse.ConfirmCommoditiesPurchase(a.itemID, a.qty)
-		Status(string.format("Kaufe %dx %s …", a.qty, ItemName(a.itemID)))
+		Status(string.format("Buying %dx %s …", a.qty, ItemName(a.itemID)))
 	else
 		a.awaitQuote = true
 		SetPending(a)
 		C_AuctionHouse.StartCommoditiesPurchase(a.itemID, a.qty)
-		Status(string.format("Frage Preis an für %dx %s …", a.qty, ItemName(a.itemID)))
+		Status(string.format("Requesting price for %dx %s …", a.qty, ItemName(a.itemID)))
 	end
 	Refresh()
 end
@@ -373,7 +373,7 @@ local function CompletePurchase(action, cost)
 	o.spent = (o.spent or 0) + cost
 	o.bought = (o.bought or 0) + (action.qty or 1)
 	RemoveAction(action)
-	Print(string.format("Gekauft: %dx %s für %s (Restbudget %s)",
+	Print(string.format("Bought: %dx %s for %s (budget left: %s)",
 		action.qty or 1, action.link or ItemName(action.itemID), Money(cost), Money(Remaining(o))))
 end
 
@@ -385,12 +385,12 @@ local function OnPriceUpdated(unitPrice, totalPrice)
 	-- Nur kaufen, wenn der Server-Preis nicht über dem geplanten liegt
 	if totalPrice <= a.total and totalPrice <= Remaining(a.order) and unitPrice <= a.order.maxUnit then
 		state.quote = { action = a, total = totalPrice }
-		Status(string.format("Preis OK: %dx %s für %s – nochmal klicken zum Bestätigen.",
+		Status(string.format("Price OK: %dx %s for %s – press again to confirm.",
 			a.qty, ItemName(a.itemID), Money(totalPrice)))
 	else
 		C_AuctionHouse.CancelCommoditiesPurchase()
 		RemoveAction(a)
-		Status(string.format("Preis gestiegen (%s statt %s) – übersprungen. Neu scannen.",
+		Status(string.format("Price went up (%s instead of %s) – skipped. Scan again.",
 			Money(totalPrice), Money(a.total)))
 	end
 	Refresh()
@@ -401,7 +401,7 @@ local function OnPriceUnavailable()
 	if not a or not a.awaitQuote then return end
 	state.pending = nil
 	RemoveAction(a)
-	Status("Ware nicht mehr verfügbar – übersprungen.")
+	Status("No longer available – skipped.")
 	Refresh()
 end
 
@@ -411,7 +411,7 @@ local function OnCommoditySucceeded()
 	state.quote = nil
 	if state.pending == q.action then state.pending = nil end
 	CompletePurchase(q.action, q.total)
-	Status("Kauf erfolgreich.")
+	Status("Purchase successful.")
 	Refresh()
 end
 
@@ -421,7 +421,7 @@ local function OnCommodityFailed()
 	state.quote = nil
 	if state.pending == q.action then state.pending = nil end
 	RemoveAction(q.action)
-	Status("Commodity-Kauf fehlgeschlagen – übersprungen.")
+	Status("Commodity purchase failed – skipped.")
 	Refresh()
 end
 
@@ -430,7 +430,7 @@ local function OnPurchaseCompleted(auctionID)
 	if not a or a.kind ~= "item" or a.auctionID ~= auctionID then return end
 	state.pending = nil
 	CompletePurchase(a, a.total)
-	Status("Kauf erfolgreich.")
+	Status("Purchase successful.")
 	Refresh()
 end
 
@@ -441,7 +441,7 @@ local function OnAHError()
 	a.awaitQuote = nil
 	if state.quote and state.quote.action == a then state.quote = nil end
 	RemoveAction(a)
-	Status("Kauf fehlgeschlagen (vermutlich schon verkauft) – übersprungen.")
+	Status("Purchase failed (probably already sold) – skipped.")
 	Refresh()
 end
 
@@ -456,15 +456,15 @@ local BROWSE_SORTS = { { sortOrder = Enum.AuctionHouseSortOrder.Name, reverseSor
 
 local function ActionLabel(a)
 	if not a then
-		return "Scannen"
+		return "Scan"
 	end
 	if a.kind == "item" then
-		return string.format("Kaufen: %s für %s", ItemName(a.itemID), Money(a.total))
+		return string.format("Buy: %s for %s", ItemName(a.itemID), Money(a.total))
 	end
 	if state.quote and state.quote.action == a then
-		return string.format("BESTÄTIGEN: %dx %s für %s", a.qty, ItemName(a.itemID), Money(state.quote.total))
+		return string.format("CONFIRM: %dx %s for %s", a.qty, ItemName(a.itemID), Money(state.quote.total))
 	end
-	return string.format("Preis anfragen: %dx %s (~%s)", a.qty, ItemName(a.itemID), Money(a.total))
+	return string.format("Request price: %dx %s (~%s)", a.qty, ItemName(a.itemID), Money(a.total))
 end
 
 Refresh = function()
@@ -492,18 +492,18 @@ Refresh = function()
 
 	local label
 	if state.scanning then
-		label = string.format("Scanne … (%d/%d)", state.scanIndex, state.scanList and #state.scanList or 0)
+		label = string.format("Scanning … (%d/%d)", state.scanIndex, state.scanList and #state.scanList or 0)
 	elseif state.pending then
-		label = "Warte auf Server …"
+		label = "Waiting for server …"
 	else
 		label = ActionLabel(state.queue[1])
 	end
 	ui.buyButton:SetText(label)
 
 	if #state.queue > 0 then
-		ui.queueText:SetText(string.format("Warteschlange: %d Schritt(e), gesamt %s", #state.queue, Money(state.reserved)))
+		ui.queueText:SetText(string.format("Queue: %d step(s), total %s", #state.queue, Money(state.reserved)))
 	else
-		ui.queueText:SetText("Warteschlange leer")
+		ui.queueText:SetText("Queue empty")
 	end
 end
 
@@ -537,10 +537,10 @@ local function UpdateSelectionText()
 	if id then
 		ui.selIcon:SetTexture(ItemIcon(id))
 		ui.selIcon:Show()
-		ui.selText:SetText("|cff00ff00Ausgewählt:|r " .. ItemName(id) .. "  |cff888888(ID " .. id .. ")|r")
+		ui.selText:SetText("|cff00ff00Selected:|r " .. ItemName(id) .. "  |cff888888(ID " .. id .. ")|r")
 	else
 		ui.selIcon:Hide()
-		ui.selText:SetText("|cffff8800Kein Item ausgewählt|r – Namen eingeben und Enter / Suchen")
+		ui.selText:SetText("|cffff8800No item selected|r – type a name, then Enter / Search")
 	end
 end
 
@@ -557,7 +557,7 @@ local function SelectItem(itemID)
 		SetMoneyInput(ui.budgetBoxes, o.budget)
 	end
 	UpdateSelectionText()
-	Status("Item gewählt. Höchstpreis und Budget eintragen, dann Speichern.")
+	Status("Item selected. Enter max price and budget, then save.")
 	if ShowInfo then ShowInfo(itemID) end
 end
 
@@ -578,7 +578,7 @@ local function ShowResults()
 			b.itemID = e.itemID
 			b.icon:SetTexture(ItemIcon(e.itemID))
 			b.name:SetText(ResultName(e))
-			b.price:SetText(e.minPrice and e.minPrice > 0 and ("ab " .. Money(e.minPrice)) or "")
+			b.price:SetText(e.minPrice and e.minPrice > 0 and ("from " .. Money(e.minPrice)) or "")
 			b:Show()
 		else
 			b.itemID = nil
@@ -597,7 +597,7 @@ end
 local function SearchItem()
 	local text = strtrim(ui.itemBox:GetText() or "")
 	if text == "" then
-		Status("Bitte einen Itemnamen eingeben.")
+		Status("Please enter an item name.")
 		return
 	end
 	-- Item-Link oder Item-ID direkt übernehmen
@@ -607,11 +607,11 @@ local function SearchItem()
 	end
 	if not ahOpen then
 		local id = ParseItemID(text) -- klappt nur bei bereits bekannten Items
-		if id then SelectItem(id) else Status("Namenssuche geht nur bei geöffnetem Auktionshaus.") end
+		if id then SelectItem(id) else Status("Name search only works while the auction house is open.") end
 		return
 	end
 	if not C_AuctionHouse.IsThrottledMessageSystemReady() then
-		Status("Auktionshaus ist kurz beschäftigt – gleich nochmal suchen.")
+		Status("The auction house is busy – search again in a moment.")
 		return
 	end
 	ui.pendingBrowse = text
@@ -621,7 +621,7 @@ local function SearchItem()
 		filters = {},
 		itemClassFilters = {},
 	})
-	Status("Suche nach \"" .. text .. "\" …")
+	Status("Searching for \"" .. text .. "\" …")
 end
 
 local function OnBrowseResults()
@@ -655,14 +655,14 @@ local function OnBrowseResults()
 		if id then
 			SelectItem(id)
 		else
-			Status("Nichts gefunden. Wird das Item gerade nicht angeboten? Dann Shift-Klick auf das Item (z. B. im Chat oder in der Tasche).")
+			Status("Nothing found. Not listed right now? Shift-click the item instead (e.g. in chat or in your bags).")
 		end
 		ui.resultsFrame:Hide()
 		return
 	end
 	ui.resultList = list
 	ShowResults()
-	Status(string.format("%d Treffer – bitte Item anklicken.", #list))
+	Status(string.format("%d matches – click an item.", #list))
 end
 
 -- Orders speichern ----------------------------------------------------------
@@ -688,22 +688,22 @@ local function SaveOrder()
 	end
 	if not itemID then
 		SearchItem()
-		Status("Bitte zuerst ein Item aus der Trefferliste wählen.")
+		Status("Please pick an item from the result list first.")
 		return
 	end
 	local maxUnit = GetMoneyInput(ui.priceBoxes)
 	local budget = GetMoneyInput(ui.budgetBoxes)
-	if maxUnit <= 0 then Status("Bitte Höchstpreis pro Stück eingeben (Gold/Silber/Kupfer).") return end
-	if budget <= 0 then Status("Bitte Budget eingeben (Gold/Silber/Kupfer).") return end
-	if budget < maxUnit then Status("Hinweis: Budget ist kleiner als der Höchstpreis pro Stück.") end
+	if maxUnit <= 0 then Status("Please enter a max price per unit (gold/silver/copper).") return end
+	if budget <= 0 then Status("Please enter a budget (gold/silver/copper).") return end
+	if budget < maxUnit then Status("Note: the budget is lower than the max price per unit.") end
 
 	local o = FindOrder(itemID)
 	if o then
 		o.maxUnit, o.budget = maxUnit, budget
-		Status("Order aktualisiert: " .. ItemName(itemID))
+		Status("Order updated: " .. ItemName(itemID))
 	else
 		tinsert(db.orders, { itemID = itemID, maxUnit = maxUnit, budget = budget, spent = 0, bought = 0, enabled = true })
-		Status("Order angelegt: " .. ItemName(itemID))
+		Status("Order created: " .. ItemName(itemID))
 	end
 	ClearInputs()
 	Refresh()
@@ -812,20 +812,20 @@ local function CreateRow(parent, i)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:SetItemByID(self.order.itemID)
 		GameTooltip:AddLine(" ")
-		GameTooltip:AddDoubleLine("Höchstpreis/Stück", Money(self.order.maxUnit), 1, 1, 1, 1, 1, 1)
+		GameTooltip:AddDoubleLine("Max price/unit", Money(self.order.maxUnit), 1, 1, 1, 1, 1, 1)
 		GameTooltip:AddDoubleLine("Budget", Money(self.order.budget), 1, 1, 1, 1, 1, 1)
-		GameTooltip:AddDoubleLine("Ausgegeben", Money(self.order.spent or 0), 1, 1, 1, 1, 1, 1)
-		GameTooltip:AddDoubleLine("Gekauft (Stück)", tostring(self.order.bought or 0), 1, 1, 1, 1, 1, 1)
+		GameTooltip:AddDoubleLine("Spent", Money(self.order.spent or 0), 1, 1, 1, 1, 1, 1)
+		GameTooltip:AddDoubleLine("Bought (units)", tostring(self.order.bought or 0), 1, 1, 1, 1, 1, 1)
 		local c = CalcItem and CalcItem(self.order.itemID)
 		if c and c.profit then
 			local r, g = (c.profit >= 0) and 0.3 or 1, (c.profit >= 0) and 1 or 0.3
 			GameTooltip:AddLine(" ")
-			GameTooltip:AddDoubleLine("Ziel-Verkauf (" .. c.targetSource .. ")", Money(c.target), 1, 1, 1, 1, 1, 1)
-			GameTooltip:AddDoubleLine("Gewinn/Stück nach 5 % AH",
+			GameTooltip:AddDoubleLine("Target sale (" .. c.targetSource .. ")", Money(c.target), 1, 1, 1, 1, 1, 1)
+			GameTooltip:AddDoubleLine("Profit/unit after 5 % AH cut",
 				(c.profit < 0 and "-" or "") .. Money(math.abs(c.profit)) .. string.format(" (%+.0f %%)", c.margin * 100),
 				1, 1, 1, r, g, 0.3)
 		end
-		GameTooltip:AddLine("Klick: bearbeiten + Info-Panel mit Diagrammen", 0.6, 0.6, 0.6)
+		GameTooltip:AddLine("Click: edit + info panel with charts", 0.6, 0.6, 0.6)
 		GameTooltip:Show()
 	end)
 	row:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -891,7 +891,7 @@ local function CalcTokenize(expr)
 			while true do
 				local numStr = expr:match("^[%d%.]+", i)
 				local num = tonumber(numStr)
-				if not num then return nil, "Ungültige Zahl: " .. numStr end
+				if not num then return nil, "Invalid number: " .. numStr end
 				local j = i + #numStr
 				local ws = expr:match("^%s*", j)
 				local unit = expr:match("^[gsck]", j + #ws)
@@ -914,7 +914,7 @@ local function CalcTokenize(expr)
 			tokens[#tokens + 1] = { t = ch }
 			i = i + 1
 		else
-			return nil, "Unbekanntes Zeichen: " .. ch
+			return nil, "Unknown character: " .. ch
 		end
 	end
 	return tokens
@@ -931,18 +931,18 @@ local function CalcEvaluate(expr)
 
 	local function parseFactor()
 		local tk = tokens[pos]
-		if not tk then error("Ausdruck unvollständig", 0) end
+		if not tk then error("Incomplete expression", 0) end
 		if tk.t == "-" then pos = pos + 1; return -parseFactor() end
 		if tk.t == "+" then pos = pos + 1; return parseFactor() end
 		if tk.t == "num" then pos = pos + 1; return tk.v end
 		if tk.t == "(" then
 			pos = pos + 1
 			local v = parseExpr()
-			if peek() ~= ")" then error("Klammer fehlt", 0) end
+			if peek() ~= ")" then error("Missing closing bracket", 0) end
 			pos = pos + 1
 			return v
 		end
-		error("Unerwartetes Zeichen: " .. tk.t, 0)
+		error("Unexpected token: " .. tk.t, 0)
 	end
 
 	local function parseTerm()
@@ -954,7 +954,7 @@ local function CalcEvaluate(expr)
 			if op == "*" then
 				v = v * r
 			else
-				if r == 0 then error("Division durch 0", 0) end
+				if r == 0 then error("Division by 0", 0) end
 				v = v / r
 			end
 		end
@@ -974,7 +974,7 @@ local function CalcEvaluate(expr)
 
 	local ok, res = pcall(function()
 		local v = parseExpr()
-		if pos <= #tokens then error("Rechenzeichen fehlt", 0) end
+		if pos <= #tokens then error("Missing operator", 0) end
 		return v
 	end)
 	if not ok then return nil, res end
@@ -989,7 +989,7 @@ local function MoneyExpr(copper)
 	local parts = {}
 	if g > 0 then parts[#parts + 1] = g .. "g" end
 	if s > 0 then parts[#parts + 1] = s .. "s" end
-	if c > 0 then parts[#parts + 1] = c .. "k" end
+	if c > 0 then parts[#parts + 1] = c .. "c" end
 	local str = #parts > 0 and table.concat(parts, " ") or "0"
 	return neg and ("-(" .. str .. ")") or str
 end
@@ -1023,11 +1023,11 @@ local function CalcTransfer(boxes, what)
 	CalcUpdate()
 	local copper = ui.calc.result
 	if not copper or copper <= 0 then
-		Status("Rechner: kein gültiges (positives) Ergebnis.")
+		Status("Calculator: no valid (positive) result.")
 		return
 	end
 	SetMoneyInput(boxes, copper)
-	Status(what .. " auf " .. Money(copper) .. " gesetzt.")
+	Status(what .. " set to " .. Money(copper) .. ".")
 end
 
 local function CreateCalculator()
@@ -1048,7 +1048,7 @@ local function CreateCalculator()
 
 	local title = cf:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	title:SetPoint("TOP", 0, -12)
-	title:SetText("Taschenrechner")
+	title:SetText("Calculator")
 
 	local close = CreateFrame("Button", nil, cf, "UIPanelCloseButton")
 	close:SetPoint("TOPRIGHT", -2, -2)
@@ -1077,8 +1077,8 @@ local function CreateCalculator()
 		{ { "7" }, { "8" }, { "9" }, { "÷", "/" } },
 		{ { "4" }, { "5" }, { "6" }, { "×", "*" } },
 		{ { "1" }, { "2" }, { "3" }, { "-" } },
-		{ { "0" }, { "," }, { "=" }, { "+" } },
-		{ { "|cffffd700g|r", "g" }, { "|cffc7c7cfs|r", "s" }, { "|cffeda55fk|r", "k" }, { "Preis" } },
+		{ { "0" }, { "." }, { "=" }, { "+" } },
+		{ { "|cffffd700g|r", "g" }, { "|cffc7c7cfs|r", "s" }, { "|cffeda55fc|r", "c" }, { "Price" } },
 	}
 	for r, rowKeys in ipairs(keys) do
 		for c, key in ipairs(rowKeys) do
@@ -1095,7 +1095,7 @@ local function CreateCalculator()
 					box:SetText(t:sub(1, -2))
 				elseif label == "=" then
 					CalcUpdate(true)
-				elseif label == "Preis" then
+				elseif label == "Price" then
 					-- aktuellen Höchstpreis aus dem Hauptfenster einfügen
 					Insert(MoneyExpr(GetMoneyInput(ui.priceBoxes)))
 				else
@@ -1108,8 +1108,8 @@ local function CreateCalculator()
 	local toPrice = CreateFrame("Button", nil, cf, "UIPanelButtonTemplate")
 	toPrice:SetSize(92, 24)
 	toPrice:SetPoint("TOPLEFT", 16, -272)
-	toPrice:SetText("→ Preis")
-	toPrice:SetScript("OnClick", function() CalcTransfer(ui.priceBoxes, "Höchstpreis") end)
+	toPrice:SetText("→ Price")
+	toPrice:SetScript("OnClick", function() CalcTransfer(ui.priceBoxes, "Max price") end)
 
 	local toBudget = CreateFrame("Button", nil, cf, "UIPanelButtonTemplate")
 	toBudget:SetSize(92, 24)
@@ -1121,7 +1121,7 @@ local function CreateCalculator()
 	hint:SetPoint("TOPLEFT", 16, -302)
 	hint:SetWidth(192)
 	hint:SetJustifyH("LEFT")
-	hint:SetText("Zahlen ohne Einheit = Gold.\nBeispiel: 200 × 1g 50s → Budget")
+	hint:SetText("Numbers without a unit = gold.\nExample: 200 × 1g 50s → Budget")
 
 	CalcUpdate()
 	return cf
@@ -1135,7 +1135,7 @@ local HISTORY_MIN_GAP = 10 * 60        -- höchstens ein Eintrag pro 10 Minuten
 local HISTORY_MAX_AGE = 60 * 86400     -- 60 Tage aufbewahren
 local HISTORY_MAX = 3000
 local AH_CUT = 0.05
-local WEEKDAYS = { "Mo", "Di", "Mi", "Do", "Fr", "Sa", "So" }
+local WEEKDAYS = { "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" }
 
 local function Weekday(t)
 	local d = date("*t", t)
@@ -1349,11 +1349,11 @@ CalcItem = function(itemID)
 
 	-- Ziel-Verkaufspreis: tatsächlicher Ø-Verkaufspreis, sonst Marktwert
 	if c.regionSale then
-		c.target, c.targetSource = c.regionSale, "Ø Verkaufspreis"
+		c.target, c.targetSource = c.regionSale, "Avg sale price"
 	elseif c.market then
-		c.target, c.targetSource = c.market, "Markt"
+		c.target, c.targetSource = c.market, "Market"
 	elseif c.avg30 then
-		c.target, c.targetSource = c.avg30, "Ø Markt 30 Tage"
+		c.target, c.targetSource = c.avg30, "Avg market 30d"
 	end
 
 	if c.target then
@@ -1491,15 +1491,15 @@ local function CreateInfoPanel()
 	info.sub = FS(f, "GameFontDisableSmall", 52, -34, 360)
 
 	-- Marktpreise
-	info.marketNote = Section(f, "Marktpreise", -54)
+	info.marketNote = Section(f, "Market prices", -54)
 	info.marketGrid = Grid(f, -74, 4)
 
 	-- Kalkulation
-	info.calcNote = Section(f, "Kalkulation", -140)
+	info.calcNote = Section(f, "Calculation", -140)
 	info.calcGrid = Grid(f, -160, 4)
 
 	-- Preisleiter (Balkendiagramm)
-	Section(f, "Preisvergleich pro Stück", -226)
+	Section(f, "Price comparison per unit", -226)
 	info.bars = {}
 	for i = 1, 5 do
 		local y = -246 - (i - 1) * 15
@@ -1517,7 +1517,7 @@ local function CreateInfoPanel()
 	end
 
 	-- Verlauf (Tagesminimum, 14 Tage)
-	info.trendNote = Section(f, "Verlauf (Tagestief, 14 Tage)", -326)
+	info.trendNote = Section(f, "Trend (daily low, 14 days)", -326)
 	info.trend = {}
 	local colW = math.floor((INFO_W - 24) / 14)
 	for i = 1, 14 do
@@ -1533,11 +1533,11 @@ local function CreateInfoPanel()
 		t.label = FS(f, "GameFontDisableSmall", x, -401, colW, "CENTER")
 		t.hover = HoverFrame(f, x, -346, colW, 66, function()
 			if not t.dk then return false end
-			GameTooltip:AddLine(WEEKDAYS[(Weekday(t.dk * 86400 + 43200))] .. date(", %d.%m.%Y", t.dk * 86400 + 43200))
+			GameTooltip:AddLine(WEEKDAYS[(Weekday(t.dk * 86400 + 43200))] .. date(", %Y-%m-%d", t.dk * 86400 + 43200))
 			if t.value then
-				GameTooltip:AddDoubleLine("Günstigstes Angebot", Money(t.value), 1, 1, 1, 1, 1, 1)
+				GameTooltip:AddDoubleLine("Lowest listing", Money(t.value), 1, 1, 1, 1, 1, 1)
 			else
-				GameTooltip:AddLine("keine Daten", 0.6, 0.6, 0.6)
+				GameTooltip:AddLine("no data", 0.6, 0.6, 0.6)
 			end
 			return true
 		end)
@@ -1545,7 +1545,7 @@ local function CreateInfoPanel()
 	end
 
 	-- Heatmap Wochentag x Stunde
-	info.heatNote = Section(f, "Heatmap Wochentag × Uhrzeit", -420)
+	info.heatNote = Section(f, "Heatmap weekday × hour", -420)
 	info.heat = {}
 	local cellW, cellH, x0, y0 = 16, 11, 34, -442
 	for wd = 1, 7 do
@@ -1555,16 +1555,16 @@ local function CreateInfoPanel()
 		for hr = 0, 23 do
 			local x, y = x0 + hr * cellW, y0 - (wd - 1) * cellH
 			local cell = HoverFrame(f, x, y, cellW - 1, cellH - 1, function(self)
-				GameTooltip:AddLine(string.format("%s, %02d:00 – %02d:00 Uhr", WEEKDAYS[wd], hr, (hr + 1) % 24))
+				GameTooltip:AddLine(string.format("%s, %02d:00 – %02d:00", WEEKDAYS[wd], hr, (hr + 1) % 24))
 				local c = self.data
 				if c then
 					local pct = (c.sum / c.n - 1) * 100
-					GameTooltip:AddDoubleLine("Preis ggü. Schnitt", string.format("%+.0f %%", pct), 1, 1, 1,
+					GameTooltip:AddDoubleLine("Price vs. average", string.format("%+.0f %%", pct), 1, 1, 1,
 						HeatColor(RatioToHeat(c.sum / c.n)))
-					GameTooltip:AddDoubleLine("Messungen", tostring(c.n), 1, 1, 1, 1, 1, 1)
-					GameTooltip:AddLine(pct < 0 and "→ günstig zum Kaufen" or "→ gut zum Verkaufen", 0.7, 0.7, 0.7)
+					GameTooltip:AddDoubleLine("Data points", tostring(c.n), 1, 1, 1, 1, 1, 1)
+					GameTooltip:AddLine(pct < 0 and "→ cheap: good time to buy" or "→ expensive: good time to sell", 0.7, 0.7, 0.7)
 				else
-					GameTooltip:AddLine("keine Daten", 0.6, 0.6, 0.6)
+					GameTooltip:AddLine("no data", 0.6, 0.6, 0.6)
 				end
 				return true
 			end)
@@ -1580,7 +1580,7 @@ local function CreateInfoPanel()
 	-- Legende
 	local ly = y0 - 7 * cellH - 16
 	local lmin = FS(f, "GameFontDisableSmall", 34, ly, 70)
-	lmin:SetText("günstig −20 %")
+	lmin:SetText("cheap −20 %")
 	for i = 0, 19 do
 		local t = f:CreateTexture(nil, "ARTWORK")
 		t:SetColorTexture(HeatColor(i / 19))
@@ -1588,7 +1588,7 @@ local function CreateInfoPanel()
 		t:SetSize(9, 7)
 	end
 	local lmax = FS(f, "GameFontDisableSmall", 294, ly, 90)
-	lmax:SetText("+20 % teuer")
+	lmax:SetText("+20 % expensive")
 
 	info.reco = FS(f, nil, 12, ly - 16, INFO_W - 24)
 	info.reco:SetSpacing(2)
@@ -1596,17 +1596,17 @@ local function CreateInfoPanel()
 	-- Quellenangabe (Pflicht laut Umbral-Nutzungsbedingungen)
 	local credit = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	credit:SetPoint("BOTTOM", 0, 8)
-	credit:SetText("Data by Umbral Market  ·  umbralmarket.com/forever  ·  Update stündlich, /reload lädt neu")
+	credit:SetText("Data by Umbral Market  ·  umbralmarket.com/forever  ·  hourly sync, /reload to refresh")
 end
 
 local function FormatAge(sec)
-	if sec < 90 then return "gerade eben" end
-	if sec < 3600 then return string.format("vor %d Min.", math.floor(sec / 60)) end
-	return string.format("vor %d Std.", math.floor(sec / 3600))
+	if sec < 90 then return "just now" end
+	if sec < 3600 then return string.format("%d min ago", math.floor(sec / 60)) end
+	return string.format("%d h ago", math.floor(sec / 3600))
 end
 
 local function WindowText(w)
-	return string.format("%s %02d–%02d Uhr", WEEKDAYS[w.wd], w.hr, w.hr + 3)
+	return string.format("%s %02d:00–%02d:00", WEEKDAYS[w.wd], w.hr, w.hr + 3)
 end
 
 RefreshInfo = function(onlyItemID)
@@ -1619,23 +1619,23 @@ RefreshInfo = function(onlyItemID)
 	info.icon:SetTexture(ItemIcon(id))
 	info.name:SetText(ItemName(id))
 	local updated = BuyOrderUmbralData and BuyOrderUmbralData.updated
-	info.sub:SetText(string.format("Item-ID %d  ·  Umbral: %s", id,
-		not c.hasUmbral and "|cffff5050keine Daten (kommen mit dem nächsten Sync)|r"
-			or ("|cff40ff40Stand " .. FormatAge(time() - (updated or 0)) .. "|r")))
+	info.sub:SetText(string.format("Item ID %d  ·  Umbral: %s", id,
+		not c.hasUmbral and "|cffff5050no data yet (arrives with the next sync)|r"
+			or ("|cff40ff40updated " .. FormatAge(time() - (updated or 0)) .. "|r")))
 
 	-- Marktpreise
-	local lowestLabel = c.lowestAge and ("Günstigst (" .. FormatAge(c.lowestAge) .. ")") or "Günstigst"
+	local lowestLabel = c.lowestAge and ("Lowest (" .. FormatAge(c.lowestAge) .. ")") or "Lowest"
 	SetGrid(info.marketGrid, {
 		{ lowestLabel, MoneyOrDash(c.lowest) },
-		{ "Menge im AH", c.lowestQty and Num(c.lowestQty) or DASH },
-		{ "Marktwert", MoneyOrDash(c.market) },
+		{ "Listed qty", c.lowestQty and Num(c.lowestQty) or DASH },
+		{ "Market value", MoneyOrDash(c.market) },
 		{ "Median", MoneyOrDash(c.median) },
-		{ "Ø Markt 30 Tage", MoneyOrDash(c.avg30) },
-		{ "Ø Verkaufspreis", MoneyOrDash(c.regionSale) },
-		{ "Verkaufsrate", c.saleRate and string.format("%.1f %%", c.saleRate * 100) or DASH },
-		{ "Verkauft/Tag (Reg.)", c.soldPerDay and Num(c.soldPerDay) or DASH },
+		{ "Avg market 30d", MoneyOrDash(c.avg30) },
+		{ "Avg sale price", MoneyOrDash(c.regionSale) },
+		{ "Sale rate", c.saleRate and string.format("%.1f %%", c.saleRate * 100) or DASH },
+		{ "Sold/day (region)", c.soldPerDay and Num(c.soldPerDay) or DASH },
 	})
-	info.marketNote:SetText("Data by Umbral Market + eigene Scans")
+	info.marketNote:SetText("Data by Umbral Market + own scans")
 
 	-- Kalkulation
 	local profitText = DASH
@@ -1647,30 +1647,30 @@ RefreshInfo = function(onlyItemID)
 		maxText = "|cffff9933!|r " .. maxText
 	end
 	SetGrid(info.calcGrid, {
-		{ "Dein Höchstpreis", maxText },
-		{ "Ziel-Verkauf", MoneyOrDash(c.target) },
-		{ "Netto (−5 % AH)", MoneyOrDash(c.net) },
-		{ "Gewinn/Stück", profitText },
-		{ "Menge im Budget", c.qty and Num(c.qty) or DASH },
-		{ "Gewinn gesamt", MoneyOrDash(c.totalProfit) },
-		{ "Break-even Einkauf", MoneyOrDash(c.net) },
-		{ "Empf. Höchstpreis", c.recMax and ("|cff40ff40" .. Money(c.recMax) .. "|r") or DASH },
+		{ "Your max price", maxText },
+		{ "Target sale", MoneyOrDash(c.target) },
+		{ "Net (−5 % AH cut)", MoneyOrDash(c.net) },
+		{ "Profit/unit", profitText },
+		{ "Units in budget", c.qty and Num(c.qty) or DASH },
+		{ "Total profit", MoneyOrDash(c.totalProfit) },
+		{ "Break-even buy", MoneyOrDash(c.net) },
+		{ "Suggested max", c.recMax and ("|cff40ff40" .. Money(c.recMax) .. "|r") or DASH },
 	})
 	if not c.maxUnit then
-		info.calcNote:SetText("Höchstpreis eintragen für die Rechnung")
+		info.calcNote:SetText("Enter a max price to calculate")
 	elseif c.targetSource then
-		info.calcNote:SetText("Ziel = " .. c.targetSource)
+		info.calcNote:SetText("Target = " .. c.targetSource)
 	else
-		info.calcNote:SetText("keine Verkaufsdaten")
+		info.calcNote:SetText("no sales data")
 	end
 
 	-- Preisleiter
 	local ladder = {
-		{ "Dein Höchstpreis", c.maxUnit, 0.3, 0.6, 1 },
-		{ "Günstigstes Angebot", c.lowest, 0.3, 0.85, 0.3 },
-		{ "Marktwert", c.market, 0.7, 0.7, 0.7 },
-		{ "Ø Verkaufspreis", c.regionSale, 1, 0.82, 0 },
-		{ "Netto nach 5 % AH", c.net, 1, 0.55, 0.15 },
+		{ "Your max price", c.maxUnit, 0.3, 0.6, 1 },
+		{ "Lowest listing", c.lowest, 0.3, 0.85, 0.3 },
+		{ "Market value", c.market, 0.7, 0.7, 0.7 },
+		{ "Avg sale price", c.regionSale, 1, 0.82, 0 },
+		{ "Net after 5 % AH cut", c.net, 1, 0.55, 0.15 },
 	}
 	local maxV = 0
 	for _, e in ipairs(ladder) do if e[2] and e[2] > maxV then maxV = e[2] end end
@@ -1713,7 +1713,7 @@ RefreshInfo = function(onlyItemID)
 			t.bar:Hide()
 		end
 	end
-	info.trendNote:SetText(n > 0 and ("min " .. Money(lo) .. "  ·  max " .. Money(hi)) or "noch keine Daten")
+	info.trendNote:SetText(n > 0 and ("min " .. Money(lo) .. "  ·  max " .. Money(hi)) or "no data yet")
 
 	-- Heatmap
 	for wd = 1, 7 do
@@ -1728,18 +1728,18 @@ RefreshInfo = function(onlyItemID)
 			end
 		end
 	end
-	info.heatNote:SetText(stats and string.format("%d Std. Umbral + %d eigene", stats.nUmbral, stats.nOwn) or "noch keine Daten")
+	info.heatNote:SetText(stats and string.format("%d h Umbral + %d own", stats.nUmbral, stats.nOwn) or "no data yet")
 
 	-- Empfehlung
 	if stats and stats.count >= 10 and stats.best and stats.worst then
 		info.reco:SetText(string.format(
-			"|cff40ff40Kaufen:|r %s  (%+.0f %% ggü. Schnitt)\n|cffff7040Verkaufen:|r %s  (%+.0f %% ggü. Schnitt)",
+			"|cff40ff40Buy:|r %s  (%+.0f %% vs. average)\n|cffff7040Sell:|r %s  (%+.0f %% vs. average)",
 			WindowText(stats.best), (stats.best.avg - 1) * 100,
 			WindowText(stats.worst), (stats.worst.avg - 1) * 100))
 	else
 		info.reco:SetText(string.format(
-			"|cffaaaaaaNoch zu wenige eigene Messungen (%d/10). Faustregel:|r\n"
-				.. "|cff40ff40Kaufen:|r Di/Mi 06–09 Uhr   |cffff7040Verkaufen:|r Fr–So 19–22 Uhr",
+			"|cffaaaaaaNot enough data yet (%d/10). Rule of thumb:|r\n"
+				.. "|cff40ff40Buy:|r Tue/Wed 06:00–09:00   |cffff7040Sell:|r Fri–Sun 19:00–22:00",
 			stats and stats.count or 0))
 	end
 end
@@ -1778,7 +1778,7 @@ local function CreateUI()
 	-- Item-Suche
 	local itemLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	itemLabel:SetPoint("TOPLEFT", 12, -30)
-	itemLabel:SetText("Item suchen (Name eintippen, Enter)")
+	itemLabel:SetText("Search item (type a name, press Enter)")
 
 	local itemBox = CreateFrame("EditBox", nil, f, "InputBoxTemplate")
 	itemBox:SetSize(260, 20)
@@ -1810,7 +1810,7 @@ local function CreateUI()
 	local searchBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
 	searchBtn:SetSize(80, 22)
 	searchBtn:SetPoint("LEFT", itemBox, "RIGHT", 6, 0)
-	searchBtn:SetText("Suchen")
+	searchBtn:SetText("Search")
 	searchBtn:SetScript("OnClick", SearchItem)
 
 	ui.selIcon = f:CreateTexture(nil, "ARTWORK")
@@ -1822,19 +1822,19 @@ local function CreateUI()
 	ui.selText:SetJustifyH("LEFT")
 
 	-- Preis / Budget in Gold, Silber, Kupfer
-	ui.priceBoxes = CreateMoneyInput(f, "Höchstpreis pro Stück", 12, -96)
-	ui.budgetBoxes = CreateMoneyInput(f, "Budget gesamt", 200, -96)
+	ui.priceBoxes = CreateMoneyInput(f, "Max price per unit", 12, -96)
+	ui.budgetBoxes = CreateMoneyInput(f, "Total budget", 200, -96)
 
 	local save = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
 	save:SetSize(ROW_WIDTH - 96, 22)
 	save:SetPoint("TOPLEFT", 12, -138)
-	save:SetText("Order speichern")
+	save:SetText("Save order")
 	save:SetScript("OnClick", SaveOrder)
 
 	local calcBtn = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
 	calcBtn:SetSize(90, 22)
 	calcBtn:SetPoint("LEFT", save, "RIGHT", 6, 0)
-	calcBtn:SetText("Rechner")
+	calcBtn:SetText("Calculator")
 	calcBtn:SetScript("OnClick", function()
 		local cf = ui.calc or CreateCalculator()
 		cf:SetShown(not cf:IsShown())
@@ -1842,7 +1842,7 @@ local function CreateUI()
 
 	local header = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	header:SetPoint("TOPLEFT", 14, -170)
-	header:SetText("Aktiv   Item                               max/Stück       ausgegeben / Budget")
+	header:SetText("On      Item                                    max/unit          spent / budget")
 
 	for i = 1, NUM_ROWS do
 		rows[i] = CreateRow(f, i)
@@ -1868,16 +1868,16 @@ local function CreateUI()
 	local scan = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
 	scan:SetSize(175, 22)
 	scan:SetPoint("BOTTOMLEFT", 12, 50)
-	scan:SetText("Neu scannen")
+	scan:SetText("Rescan")
 	scan:SetScript("OnClick", function() StartScan() end)
 
 	local reset = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
 	reset:SetSize(175, 22)
 	reset:SetPoint("BOTTOMRIGHT", -12, 50)
-	reset:SetText("Ausgaben zurücksetzen")
+	reset:SetText("Reset spending")
 	reset:SetScript("OnClick", function()
 		for _, o in ipairs(db.orders) do o.spent, o.bought = 0, 0 end
-		Status("Budgets zurückgesetzt.")
+		Status("Budgets reset.")
 		Refresh()
 	end)
 
@@ -1949,7 +1949,7 @@ end
 function handlers.AUCTION_HOUSE_SHOW()
 	ahOpen = true
 	ShowUI()
-	Status("Bereit. Klick auf den großen Button startet den Scan.")
+	Status("Ready. Click the big button to start a scan.")
 	C_Timer.After(3, AutoObserve)
 	if not ui.observeTicker then
 		ui.observeTicker = C_Timer.NewTicker(15 * 60, AutoObserve)
@@ -2009,7 +2009,7 @@ SlashCmdList.BUYORDER = function(msg)
 	else
 		ShowUI()
 		if not ahOpen then
-			Status("Auktionshaus nicht geöffnet – Orders können trotzdem bearbeitet werden.")
+			Status("Auction house not open – you can still edit your orders.")
 		end
 	end
 end

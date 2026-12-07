@@ -2,8 +2,6 @@
 
 **Buy Order** is a World of Warcraft addon for **WoW: Forever** that adds *buy orders* to the auction house. You choose an item, a **maximum price per unit** and a **gold budget**. The addon finds every listing at or below your price and buys it until the budget is spent. A price analysis panel helps you pick those numbers, with charts and a weekday × hour heatmap built from [Umbral Market](https://umbralmarket.com/forever) data.
 
-> The in-game interface is in **German**. This page is in English.
-
 ---
 
 ## Features
@@ -102,7 +100,7 @@ python3 tools/umbral_sync.py --item 2592              # add items by ID
 
 1. Restart WoW or type `/reload`, then check that **Buy Order** is enabled in the AddOns list.
 2. Open the auction house. The **Buy Orders** window appears next to it.
-3. **Bind a key:** Options → Keybindings → AddOns → *Nächsten Kauf ausführen / Scannen* ("buy next / scan").
+3. **Bind a key:** Options → Keybindings → AddOns → *Buy next / Scan*.
 
 ---
 
@@ -110,8 +108,8 @@ python3 tools/umbral_sync.py --item 2592              # add items by ID
 
 1. **Find an item.** Type a name into the search field and press Enter, then pick the item from the result list.
 2. **Set the price and budget.** Enter the max price per unit and the total budget in gold / silver / copper. The info panel updates as you type. It shows the expected profit and a **recommended max price** that leaves a 15 % safety margin.
-3. **Save the order.** Click **Order speichern**.
-4. **Buy.** Press your key or the big button repeatedly: *Scannen* (scan) → *Kaufen* (buy) / *Preis anfragen* (request price) → *Bestätigen* (confirm) → … When the queue is empty, the next press scans again.
+3. **Save the order.** Click **Save order**.
+4. **Buy.** Press your key or the big button repeatedly: *Scan* → *Buy* / *Request price* → *Confirm* → … When the queue is empty, the next press scans again.
 
 | Slash command | Action |
 |---|---|
@@ -123,15 +121,15 @@ python3 tools/umbral_sync.py --item 2592              # add items by ID
 
 Click an order, or select an item, to open it.
 
-* **Marktpreise (market prices):** lowest listing, quantity listed, market value, median, 30-day average, average sale price, sale rate and units sold per day.
-* **Kalkulation (calculation):**
+* **Market prices:** lowest listing, quantity listed, market value, median, 30-day average, average sale price, sale rate and units sold per day.
+* **Calculation:**
   * your max price, the target sale price, and the net amount after the 5 % cut;
   * profit per unit and margin;
   * how many units the budget covers and the total profit;
   * the break-even purchase price;
   * a recommended max price.
-* **Preisvergleich (price comparison):** a bar chart of your max price, the lowest listing, the market value, the average sale price and the net amount.
-* **Verlauf (trend):** daily lows over the last 14 days.
+* **Price comparison:** a bar chart of your max price, the lowest listing, the market value, the average sale price and the net amount.
+* **Trend:** daily lows over the last 14 days.
 * **Heatmap:** the price compared with the surrounding days, by weekday and hour. Green is cheap (buy), red is expensive (sell). Hover a cell for details. Below the heatmap, the panel names the best 3-hour windows to buy and to sell.
 
 ---
