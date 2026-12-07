@@ -1,14 +1,14 @@
--- BuyOrder: Buy-Orders für das Auktionshaus (WoW Forever / modernes C_AuctionHouse)
+-- BuyOrder: buy orders for the auction house (WoW: Forever / modern C_AuctionHouse API)
 --
--- Ablauf:
---   1. Orders anlegen: Item + Höchstpreis pro Stück + Budget (Gold).
---   2. "Scan" sucht alle aktiven Orders im AH und baut eine Kauf-Warteschlange
---      aus allen Angeboten <= Höchstpreis, solange das Restbudget reicht.
---   3. "Kaufen" (Button oder Tastenbelegung) arbeitet die Warteschlange ab.
---      Blizzard verlangt für jeden Kauf einen echten Klick/Tastendruck – ein Addon
---      darf nicht von selbst kaufen. Commodities (stapelbare Waren) werden dabei
---      in einem Rutsch gekauft: 1. Klick = Preis anfragen, 2. Klick = bestätigen.
---      Ist die Warteschlange leer, startet der nächste Klick einen neuen Scan.
+-- Flow:
+--   1. Create orders: item + max price per unit + budget (gold).
+--   2. "Scan" searches the AH for all active orders and builds a purchase queue
+--      from every listing <= max price, as long as the remaining budget allows.
+--   3. "Buy" (button or key binding) works through the queue.
+--      Blizzard requires a real click/key press for every purchase – an addon
+--      may not buy on its own. Commodities (stackable goods) are bought in
+--      bulk: 1st press = request a price quote, 2nd press = confirm.
+--      When the queue is empty, the next press starts a new scan.
 
 local ADDON_NAME = ...
 
@@ -31,16 +31,16 @@ local state = {
 	scanList = nil,
 	scanIndex = 0,
 	current = nil,   -- { order, token }
-	queue = {},      -- Kauf-Aktionen
-	reserved = 0,    -- in der Warteschlange verplantes Gold
-	pending = nil,   -- Aktion, auf deren Server-Antwort gewartet wird
-	quote = nil,     -- { action, total } bestätigter Commodity-Preis
+	queue = {},      -- purchase actions
+	reserved = 0,    -- gold reserved by the queue
+	pending = nil,   -- action waiting for a server response
+	quote = nil,     -- { action, total } confirmed commodity price quote
 }
 
 local SORTS = { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }
 
 ---------------------------------------------------------------------------
--- Hilfsfunktionen
+-- Helpers
 ---------------------------------------------------------------------------
 
 local function Print(msg)
@@ -61,7 +61,7 @@ local function CopperToGoldText(copper)
 	return s
 end
 
--- Akzeptiert "12", "12.5", "12,5", "12g 50s", "1g20s5c" (auch k für Kupfer)
+-- Accepts "12", "12.5", "12,5", "12g 50s", "1g20s5c" (k = copper also works)
 local function ParseMoney(text)
 	if not text then return nil end
 	text = strtrim(text):lower():gsub(",", ".")
@@ -177,7 +177,7 @@ ScanStep = function()
 		return
 	end
 	if not C_AuctionHouse.IsThrottledMessageSystemReady() then
-		-- Server-Drosselung: kurz warten und erneut versuchen
+		-- server throttle: wait briefly and retry
 		C_Timer.After(0.3, function()
 			if state.scanning and state.scanList and state.scanList[state.scanIndex] == order then
 				ScanStep()
@@ -201,7 +201,7 @@ ScanStep = function()
 	end)
 end
 
--- observeAll: auch deaktivierte / ausgeschöpfte Orders abfragen (nur Preis-Erfassung)
+-- observeAll: also query disabled / exhausted orders (price recording only)
 local function StartScan(observeAll)
 	if not ahOpen then
 		Print("The auction house is not open.")
@@ -230,7 +230,7 @@ local function StartScan(observeAll)
 	ScanStep()
 end
 
--- Budget, das für eine Order in diesem Scan noch verplant werden darf
+-- budget that may still be reserved for an order in this scan
 local function Spendable(order)
 	local money = GetMoney() - state.reserved
 	return math.max(0, math.min(Remaining(order), money))
@@ -240,7 +240,7 @@ local function OnCommodityResults(itemID)
 	local cur = state.current
 	if not cur or cur.order.itemID ~= itemID then return end
 	local order = cur.order
-	if not (order.enabled and Remaining(order) > 0) then Advance() return end -- nur Preis erfasst
+	if not (order.enabled and Remaining(order) > 0) then Advance() return end -- price recorded only
 	local limit = Spendable(order)
 	local qty, total = 0, 0
 
@@ -271,7 +271,7 @@ local function OnItemResults(itemKey)
 	local cur = state.current
 	if not cur or not itemKey or cur.order.itemID ~= itemKey.itemID then return end
 	local order = cur.order
-	if not (order.enabled and Remaining(order) > 0) then Advance() return end -- nur Preis erfasst
+	if not (order.enabled and Remaining(order) > 0) then Advance() return end -- price recorded only
 	local candidates = {}
 
 	local n = C_AuctionHouse.GetNumItemSearchResults(itemKey) or 0
@@ -303,7 +303,7 @@ local function OnItemResults(itemKey)
 end
 
 ---------------------------------------------------------------------------
--- Kaufen (muss durch Klick/Tastendruck ausgelöst werden)
+-- Buying (must be triggered by a click / key press)
 ---------------------------------------------------------------------------
 
 local function SetPending(action)
@@ -382,7 +382,7 @@ local function OnPriceUpdated(unitPrice, totalPrice)
 	if not a or not a.awaitQuote then return end
 	a.awaitQuote = nil
 	state.pending = nil
-	-- Nur kaufen, wenn der Server-Preis nicht über dem geplanten liegt
+	-- only buy if the server's quote is not above the planned price
 	if totalPrice <= a.total and totalPrice <= Remaining(a.order) and unitPrice <= a.order.maxUnit then
 		state.quote = { action = a, total = totalPrice }
 		Status(string.format("Price OK: %dx %s for %s – press again to confirm.",
@@ -451,7 +451,7 @@ end
 
 local ROW_WIDTH = 356
 local NUM_RESULTS = 10
-local ShowInfo, RefreshInfo, CalcItem -- Info-Panel (weiter unten)
+local ShowInfo, RefreshInfo, CalcItem -- info panel (defined further down)
 local BROWSE_SORTS = { { sortOrder = Enum.AuctionHouseSortOrder.Name, reverseSort = false } }
 
 local function ActionLabel(a)
@@ -507,7 +507,7 @@ Refresh = function()
 	end
 end
 
--- Gold / Silber / Kupfer Eingabe ------------------------------------------
+-- Gold / silver / copper input ---------------------------------------------
 
 local function GetMoneyInput(boxes)
 	local g = tonumber(boxes.g:GetText()) or 0
@@ -530,7 +530,7 @@ local function ClearMoneyInput(boxes)
 	end
 end
 
--- Item-Auswahl --------------------------------------------------------------
+-- Item selection -----------------------------------------------------------
 
 local function UpdateSelectionText()
 	local id = ui.selectedItemID
@@ -600,13 +600,13 @@ local function SearchItem()
 		Status("Please enter an item name.")
 		return
 	end
-	-- Item-Link oder Item-ID direkt übernehmen
+	-- take an item link or item ID directly
 	if text:match("item:%d+") or text:match("^%d+$") then
 		SelectItem(ParseItemID(text))
 		return
 	end
 	if not ahOpen then
-		local id = ParseItemID(text) -- klappt nur bei bereits bekannten Items
+		local id = ParseItemID(text) -- only works for items already in the client cache
 		if id then SelectItem(id) else Status("Name search only works while the auction house is open.") end
 		return
 	end
@@ -637,7 +637,7 @@ local function OnBrowseResults()
 		if id and not seen[id] then
 			seen[id] = true
 			local e = { itemID = id, itemKey = r.itemKey, minPrice = r.minPrice }
-			-- exakte Namenstreffer nach vorne
+			-- exact name matches first
 			if ResultName(e):lower() == lower then
 				tinsert(list, 1, e)
 			else
@@ -665,7 +665,7 @@ local function OnBrowseResults()
 	Status(string.format("%d matches – click an item.", #list))
 end
 
--- Orders speichern ----------------------------------------------------------
+-- Saving orders -------------------------------------------------------------
 
 local function ClearInputs()
 	ui.selectedItemID = nil
@@ -746,7 +746,7 @@ local function CreateMoneyInput(parent, label, x, y)
 		boxes[s.key] = eb
 		prev = eb
 	end
-	-- Tab springt Gold -> Silber -> Kupfer
+	-- Tab moves gold -> silver -> copper
 	boxes.g:SetScript("OnTabPressed", function() boxes.s:SetFocus() end)
 	boxes.s:SetScript("OnTabPressed", function() boxes.c:SetFocus() end)
 	return boxes
@@ -802,7 +802,7 @@ local function CreateRow(parent, i)
 		Refresh()
 	end)
 
-	-- Klick auf Zeile: Order zum Bearbeiten laden
+	-- click on a row: load the order for editing
 	row:SetScript("OnClick", function()
 		if row.order then SelectItem(row.order.itemID) end
 	end)
@@ -873,9 +873,9 @@ local function CreateResultsFrame(parent)
 	return rf
 end
 
--- Taschenrechner ------------------------------------------------------------
--- Zahlen ohne Einheit sind Gold. Geldbeträge gehen auch als "1g 50s 25k".
--- Beispiel: "200 * 1g50s" = Budget für 200 Stück à 1g 50s.
+-- Calculator --------------------------------------------------------------
+-- Numbers without a unit are gold. Money also works as "1g 50s 25c".
+-- Example: "200 * 1g50s" = budget for 200 units at 1g 50s each.
 
 local UNIT_TO_GOLD = { g = 1, s = 0.01, c = 0.0001, k = 0.0001 }
 
@@ -904,7 +904,7 @@ local function CalcTokenize(expr)
 					i = j
 					break
 				end
-				-- folgt direkt ein weiterer Geld-Teil (z. B. "1g 50s")?
+				-- is another money part directly following (e.g. "1g 50s")?
 				local ws2 = expr:match("^%s*", i)
 				if not expr:sub(i + #ws2):match("^[%d%.]+%s*[gsck]") then break end
 				i = i + #ws2
@@ -981,7 +981,7 @@ local function CalcEvaluate(expr)
 	return res
 end
 
--- Kupfer -> "12g 34s 56k"
+-- copper -> "12g 34s 56c"
 local function MoneyExpr(copper)
 	local neg = copper < 0
 	copper = math.abs(copper)
@@ -1096,7 +1096,7 @@ local function CreateCalculator()
 				elseif label == "=" then
 					CalcUpdate(true)
 				elseif label == "Price" then
-					-- aktuellen Höchstpreis aus dem Hauptfenster einfügen
+					-- insert the current max price from the main window
 					Insert(MoneyExpr(GetMoneyInput(ui.priceBoxes)))
 				else
 					Insert(insert)
@@ -1128,18 +1128,18 @@ local function CreateCalculator()
 end
 
 ---------------------------------------------------------------------------
--- Preis-Historie (eigene Aufzeichnung: Zeitpunkt + günstigster Stückpreis)
+-- Price history (own recording: timestamp + lowest unit price)
 ---------------------------------------------------------------------------
 
-local HISTORY_MIN_GAP = 10 * 60        -- höchstens ein Eintrag pro 10 Minuten
-local HISTORY_MAX_AGE = 60 * 86400     -- 60 Tage aufbewahren
+local HISTORY_MIN_GAP = 10 * 60        -- at most one entry per 10 minutes
+local HISTORY_MAX_AGE = 60 * 86400     -- keep 60 days
 local HISTORY_MAX = 3000
 local AH_CUT = 0.05
 local WEEKDAYS = { "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" }
 
 local function Weekday(t)
 	local d = date("*t", t)
-	return (d.wday + 5) % 7 + 1, d.hour -- Mo = 1 … So = 7
+	return (d.wday + 5) % 7 + 1, d.hour -- Mon = 1 … Sun = 7
 end
 
 local function IsWatched(itemID)
@@ -1208,7 +1208,7 @@ local function RecordBrowseResults()
 	end
 end
 
--- Umbral-Market-Daten (UmbralData.lua, erzeugt von tools/umbral_sync.py) ----
+-- Umbral Market data (UmbralData.lua, generated by tools/umbral_sync.py) ---
 
 local function ParseSeries(s)
 	local t = {}
@@ -1231,9 +1231,9 @@ local function UmbralItem(itemID)
 	return u
 end
 
--- Auswertung: Heatmap-Zellen (Preis relativ zum Schnitt der umliegenden Tage),
--- Tagesminima und die günstigsten / teuersten 3-Stunden-Fenster.
--- Quellen: stündliche Umbral-Werte + eigene Scans.
+-- Analysis: heatmap cells (price relative to the average of the surrounding days),
+-- daily lows and the cheapest / most expensive 3-hour windows.
+-- Sources: hourly Umbral values + own scans.
 local function HistoryStats(itemID)
 	local own = db.history and db.history[itemID] or {}
 	local u = UmbralItem(itemID)
@@ -1272,7 +1272,7 @@ local function HistoryStats(itemID)
 		for k = dk - 3, dk + 3 do
 			if daySum[k] then s, n = s + daySum[k], n + dayN[k] end
 		end
-		local ratio = e.p / (s / n) -- Preistrend herausrechnen
+		local ratio = e.p / (s / n) -- remove the price trend
 		local wd, hr = Weekday(e.t)
 		local c = cells[wd][hr]
 		if not c then
@@ -1305,7 +1305,7 @@ local function HistoryStats(itemID)
 end
 
 ---------------------------------------------------------------------------
--- Kalkulation (Umbral-Market-Daten + eigene Scans)
+-- Calculation (Umbral Market data + own scans)
 ---------------------------------------------------------------------------
 
 CalcItem = function(itemID)
@@ -1326,7 +1326,7 @@ CalcItem = function(itemID)
 	end
 
 	c.stats = db and HistoryStats(itemID)
-	-- aktuellstes "günstigstes Angebot": eigener Scan, wenn neuer als Umbral
+	-- most recent "lowest listing": own scan if newer than Umbral
 	local last = c.stats and c.stats.last
 	if last and (not c.curTs or last.t > c.curTs) then
 		c.lowest, c.lowestQty, c.lowestAge = last.p, last.q, time() - last.t
@@ -1335,7 +1335,7 @@ CalcItem = function(itemID)
 		c.lowestAge = c.curTs and (time() - c.curTs)
 	end
 
-	-- Order-Werte, sonst die Eingabefelder des Hauptfensters
+	-- order values, otherwise the main window's input fields
 	local o = FindOrder(itemID)
 	if o then
 		c.maxUnit, c.budget = o.maxUnit, o.budget
@@ -1347,7 +1347,7 @@ CalcItem = function(itemID)
 		c.remaining = c.budget
 	end
 
-	-- Ziel-Verkaufspreis: tatsächlicher Ø-Verkaufspreis, sonst Marktwert
+	-- target sale price: actual average sale price, otherwise market value
 	if c.regionSale then
 		c.target, c.targetSource = c.regionSale, "Avg sale price"
 	elseif c.market then
@@ -1358,7 +1358,7 @@ CalcItem = function(itemID)
 
 	if c.target then
 		c.net = math.floor(c.target * (1 - AH_CUT))
-		c.recMax = math.floor(c.net * 0.85) -- 15 % Puffer für langsamen Abverkauf
+		c.recMax = math.floor(c.net * 0.85) -- 15 % margin for slow sell-through
 	end
 	if c.maxUnit and c.net then
 		c.profit = c.net - c.maxUnit
@@ -1372,7 +1372,7 @@ CalcItem = function(itemID)
 end
 
 ---------------------------------------------------------------------------
--- Info-Panel
+-- Info panel
 ---------------------------------------------------------------------------
 
 local info = {}
@@ -1394,13 +1394,13 @@ local function HeatColor(t)
 	t = math.max(0, math.min(1, t))
 	if t < 0.5 then
 		local k = t / 0.5
-		return 0.2 + 0.75 * k, 0.75 + 0.1 * k, 0.25 - 0.05 * k -- grün -> gelb
+		return 0.2 + 0.75 * k, 0.75 + 0.1 * k, 0.25 - 0.05 * k -- green -> yellow
 	end
 	local k = (t - 0.5) / 0.5
-	return 0.95 - 0.05 * k, 0.85 - 0.6 * k, 0.2 -- gelb -> rot
+	return 0.95 - 0.05 * k, 0.85 - 0.6 * k, 0.2 -- yellow -> red
 end
 
--- Preisabweichung -20 % … +20 % auf 0 … 1
+-- price deviation -20 % … +20 % mapped to 0 … 1
 local function RatioToHeat(r) return (r - 0.8) / 0.4 end
 
 local function FS(parent, font, x, y, w, justify)
@@ -1483,22 +1483,22 @@ local function CreateInfoPanel()
 	local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
 	close:SetPoint("TOPRIGHT", 0, 0)
 
-	-- Kopf
+	-- Header
 	info.icon = f:CreateTexture(nil, "ARTWORK")
 	info.icon:SetSize(32, 32)
 	info.icon:SetPoint("TOPLEFT", 12, -12)
 	info.name = FS(f, "GameFontNormalLarge", 52, -14, 340)
 	info.sub = FS(f, "GameFontDisableSmall", 52, -34, 360)
 
-	-- Marktpreise
+	-- Market prices
 	info.marketNote = Section(f, "Market prices", -54)
 	info.marketGrid = Grid(f, -74, 4)
 
-	-- Kalkulation
+	-- Calculation
 	info.calcNote = Section(f, "Calculation", -140)
 	info.calcGrid = Grid(f, -160, 4)
 
-	-- Preisleiter (Balkendiagramm)
+	-- Price ladder (bar chart)
 	Section(f, "Price comparison per unit", -226)
 	info.bars = {}
 	for i = 1, 5 do
@@ -1516,7 +1516,7 @@ local function CreateInfoPanel()
 		info.bars[i] = b
 	end
 
-	-- Verlauf (Tagesminimum, 14 Tage)
+	-- Trend (daily low, 14 days)
 	info.trendNote = Section(f, "Trend (daily low, 14 days)", -326)
 	info.trend = {}
 	local colW = math.floor((INFO_W - 24) / 14)
@@ -1544,7 +1544,7 @@ local function CreateInfoPanel()
 		info.trend[i] = t
 	end
 
-	-- Heatmap Wochentag x Stunde
+	-- Heatmap weekday x hour
 	info.heatNote = Section(f, "Heatmap weekday × hour", -420)
 	info.heat = {}
 	local cellW, cellH, x0, y0 = 16, 11, 34, -442
@@ -1577,7 +1577,7 @@ local function CreateInfoPanel()
 		local l = FS(f, "GameFontDisableSmall", x0 + hr * cellW - 4, y0 - 7 * cellH - 2, 30)
 		l:SetText(string.format("%02d", hr))
 	end
-	-- Legende
+	-- Legend
 	local ly = y0 - 7 * cellH - 16
 	local lmin = FS(f, "GameFontDisableSmall", 34, ly, 70)
 	lmin:SetText("cheap −20 %")
@@ -1593,7 +1593,7 @@ local function CreateInfoPanel()
 	info.reco = FS(f, nil, 12, ly - 16, INFO_W - 24)
 	info.reco:SetSpacing(2)
 
-	-- Quellenangabe (Pflicht laut Umbral-Nutzungsbedingungen)
+	-- Attribution (required by the Umbral Market terms)
 	local credit = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	credit:SetPoint("BOTTOM", 0, 8)
 	credit:SetText("Data by Umbral Market  ·  umbralmarket.com/forever  ·  hourly sync, /reload to refresh")
@@ -1623,7 +1623,7 @@ RefreshInfo = function(onlyItemID)
 		not c.hasUmbral and "|cffff5050no data yet (arrives with the next sync)|r"
 			or ("|cff40ff40updated " .. FormatAge(time() - (updated or 0)) .. "|r")))
 
-	-- Marktpreise
+	-- Market prices
 	local lowestLabel = c.lowestAge and ("Lowest (" .. FormatAge(c.lowestAge) .. ")") or "Lowest"
 	SetGrid(info.marketGrid, {
 		{ lowestLabel, MoneyOrDash(c.lowest) },
@@ -1637,7 +1637,7 @@ RefreshInfo = function(onlyItemID)
 	})
 	info.marketNote:SetText("Data by Umbral Market + own scans")
 
-	-- Kalkulation
+	-- Calculation
 	local profitText = DASH
 	if c.profit then
 		profitText = MoneyOrDash(c.profit) .. string.format(c.profit >= 0 and " |cff40ff40%+.0f%%|r" or " |cffff5050%+.0f%%|r", c.margin * 100)
@@ -1664,7 +1664,7 @@ RefreshInfo = function(onlyItemID)
 		info.calcNote:SetText("no sales data")
 	end
 
-	-- Preisleiter
+	-- Price ladder
 	local ladder = {
 		{ "Your max price", c.maxUnit, 0.3, 0.6, 1 },
 		{ "Lowest listing", c.lowest, 0.3, 0.85, 0.3 },
@@ -1687,7 +1687,7 @@ RefreshInfo = function(onlyItemID)
 		end
 	end
 
-	-- Verlauf 14 Tage
+	-- Trend, 14 days
 	local today = math.floor(time() / 86400)
 	local lo, hi, sum, n = nil, nil, 0, 0
 	for i = 1, 14 do
@@ -1730,7 +1730,7 @@ RefreshInfo = function(onlyItemID)
 	end
 	info.heatNote:SetText(stats and string.format("%d h Umbral + %d own", stats.nUmbral, stats.nOwn) or "no data yet")
 
-	-- Empfehlung
+	-- Recommendation
 	if stats and stats.count >= 10 and stats.best and stats.worst then
 		info.reco:SetText(string.format(
 			"|cff40ff40Buy:|r %s  (%+.0f %% vs. average)\n|cffff7040Sell:|r %s  (%+.0f %% vs. average)",
@@ -1775,7 +1775,7 @@ local function CreateUI()
 	title:SetPoint("TOP", 0, -5)
 	title:SetText("Buy Orders")
 
-	-- Item-Suche
+	-- Item search
 	local itemLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	itemLabel:SetPoint("TOPLEFT", 12, -30)
 	itemLabel:SetText("Search item (type a name, press Enter)")
@@ -1821,7 +1821,7 @@ local function CreateUI()
 	ui.selText:SetWidth(330)
 	ui.selText:SetJustifyH("LEFT")
 
-	-- Preis / Budget in Gold, Silber, Kupfer
+	-- Price / budget in gold, silver, copper
 	ui.priceBoxes = CreateMoneyInput(f, "Max price per unit", 12, -96)
 	ui.budgetBoxes = CreateMoneyInput(f, "Total budget", 200, -96)
 
@@ -1887,7 +1887,7 @@ local function CreateUI()
 	buy:SetScript("OnClick", BuyNext)
 	ui.buyButton = buy
 
-	-- Shift-Klick auf ein Item (Tasche, Chat, AH) übernimmt es, solange das Suchfeld aktiv ist
+	-- shift-clicking an item (bags, chat, AH) selects it while the search field has focus
 	local function InsertLinkHook(link)
 		if link and ui.itemBox:HasFocus() then
 			local id = ParseItemID(link)
@@ -1940,7 +1940,7 @@ function handlers.ADDON_LOADED(name)
 end
 
 local function AutoObserve()
-	-- Preise aller Orders erfassen (für Heatmap/Verlauf), kauft nichts
+	-- record prices of all orders (for heatmap / trend), buys nothing
 	if ahOpen and not state.scanning and not state.pending and #state.queue == 0 and #db.orders > 0 then
 		StartScan(true)
 	end
@@ -1993,7 +1993,7 @@ events:SetScript("OnEvent", function(_, event, ...)
 end)
 
 ---------------------------------------------------------------------------
--- Slash-Befehle
+-- Slash commands
 ---------------------------------------------------------------------------
 
 SLASH_BUYORDER1 = "/buyorder"
