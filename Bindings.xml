@@ -1,0 +1,5 @@
+<Bindings>
+	<Binding name="BUYORDER_BUYNEXT" header="BUYORDER" category="ADDONS">
+		BuyOrder_BuyNext()
+	</Binding>
+</Bindings>

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: tools/install_sync.sh fills in the placeholders and installs it to ~/Library/LaunchAgents -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.buyorder.umbralsync</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>-I</string>
+    <string>__SCRIPT_PATH__</string>__EXTRA_ARGS__
+  </array>
+  <key>StartInterval</key><integer>3600</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>__LOG_PATH__</string>
+  <key>StandardErrorPath</key><string>__LOG_PATH__</string>
+</dict>
+</plist>
