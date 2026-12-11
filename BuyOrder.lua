@@ -9,6 +9,10 @@
 --      may not buy on its own. Commodities (stackable goods) are bought in
 --      bulk: 1st press = request a price quote, 2nd press = confirm.
 --      When the queue is empty, the next press starts a new scan.
+--   4. Auto-watch: while the window is open, the addon rescans every
+--      AUTO_INTERVAL seconds (as far as the server throttle allows). When it
+--      finds a listing within an order, a popup asks for approval. Each
+--      purchase still needs its own click in that popup.
 
 local ADDON_NAME = ...
 
@@ -19,6 +23,10 @@ local COPPER_PER_GOLD = 10000
 local NUM_ROWS = 8
 local SEARCH_TIMEOUT = 8
 local PENDING_TIMEOUT = 10
+local AUTO_INTERVAL = 0.5          -- auto-watch rescan interval (seconds)
+local COMMODITY_SKIP_TIME = 60     -- a skipped commodity is ignored this long
+local POPUP_BUY_X, POPUP_BUY_Y = 14, 14 -- Buy button offset inside the popup
+local POPUP_ARM_DELAY = 0.4        -- popup Buy button ignores clicks this long after appearing
 
 local db
 local ahOpen = false
@@ -35,6 +43,8 @@ local state = {
 	reserved = 0,    -- gold reserved by the queue
 	pending = nil,   -- action waiting for a server response
 	quote = nil,     -- { action, total } confirmed commodity price quote
+	auto = false,    -- current scan was started by auto-watch
+	skipped = {},    -- [auctionID] = true / ["c"..itemID] = GetTime() expiry
 }
 
 local SORTS = { { sortOrder = Enum.AuctionHouseSortOrder.Price, reverseSort = false } }
@@ -152,7 +162,9 @@ local function FinishScan()
 	state.scanning = false
 	state.current = nil
 	local n = #state.queue
-	if n == 0 then
+	if n == 0 and state.auto then
+		Status("Auto-watch: nothing at or below max price (checked " .. date("%H:%M:%S") .. ").")
+	elseif n == 0 then
 		Status("Scan done: nothing at or below max price.")
 	else
 		Status(string.format("Scan done: %d purchase step(s), total %s.", n, Money(state.reserved)))
@@ -188,7 +200,9 @@ ScanStep = function()
 
 	local token = {}
 	state.current = { order = order, token = token }
-	Status(string.format("Scanning %d/%d: %s", state.scanIndex, #state.scanList, ItemName(order.itemID)))
+	if not state.auto then
+		Status(string.format("Scanning %d/%d: %s", state.scanIndex, #state.scanList, ItemName(order.itemID)))
+	end
 	Refresh()
 
 	C_AuctionHouse.SendSearchQuery(C_AuctionHouse.MakeItemKey(order.itemID), SORTS, true)
@@ -202,7 +216,8 @@ ScanStep = function()
 end
 
 -- observeAll: also query disabled / exhausted orders (price recording only)
-local function StartScan(observeAll)
+-- auto: started by auto-watch (keeps the status line quiet)
+local function StartScan(observeAll, auto)
 	if not ahOpen then
 		Print("The auction house is not open.")
 		return
@@ -226,6 +241,7 @@ local function StartScan(observeAll)
 		return
 	end
 	state.scanning = true
+	state.auto = auto and true or false
 	state.scanIndex = 1
 	ScanStep()
 end
@@ -241,6 +257,8 @@ local function OnCommodityResults(itemID)
 	if not cur or cur.order.itemID ~= itemID then return end
 	local order = cur.order
 	if not (order.enabled and Remaining(order) > 0) then Advance() return end -- price recorded only
+	local skipUntil = state.skipped["c" .. itemID]
+	if skipUntil and skipUntil > GetTime() then Advance() return end -- skipped in the popup
 	local limit = Spendable(order)
 	local qty, total = 0, 0
 
@@ -277,7 +295,8 @@ local function OnItemResults(itemKey)
 	local n = C_AuctionHouse.GetNumItemSearchResults(itemKey) or 0
 	for i = 1, n do
 		local r = C_AuctionHouse.GetItemSearchResultInfo(itemKey, i)
-		if r and r.buyoutAmount and r.buyoutAmount > 0 and not r.containsOwnerItem and not r.containsAccountItem then
+		if r and r.buyoutAmount and r.buyoutAmount > 0 and not r.containsOwnerItem and not r.containsAccountItem
+			and not state.skipped[r.auctionID] then
 			local q = math.max(1, r.quantity or 1)
 			local unit = r.buyoutAmount / q
 			if unit <= order.maxUnit then
@@ -368,6 +387,24 @@ function BuyOrder_BuyNext()
 	BuyNext()
 end
 
+-- drop the next queued purchase and ignore that listing in later scans
+local function SkipNext()
+	local a = state.queue[1]
+	if not a or state.pending == a then return end
+	if state.quote and state.quote.action == a then
+		C_AuctionHouse.CancelCommoditiesPurchase()
+		state.quote = nil
+	end
+	if a.kind == "item" then
+		state.skipped[a.auctionID] = true
+	else
+		state.skipped["c" .. a.itemID] = GetTime() + COMMODITY_SKIP_TIME
+	end
+	RemoveAction(a)
+	Status("Skipped.")
+	Refresh()
+end
+
 local function CompletePurchase(action, cost)
 	local o = action.order
 	o.spent = (o.spent or 0) + cost
@@ -452,6 +489,7 @@ end
 local ROW_WIDTH = 356
 local NUM_RESULTS = 10
 local ShowInfo, RefreshInfo, CalcItem -- info panel (defined further down)
+local UpdatePopup, SetAutoWatch -- auto-watch (defined further down)
 local BROWSE_SORTS = { { sortOrder = Enum.AuctionHouseSortOrder.Name, reverseSort = false } }
 
 local function ActionLabel(a)
@@ -505,6 +543,8 @@ Refresh = function()
 	else
 		ui.queueText:SetText("Queue empty")
 	end
+	if ui.autoCheck then ui.autoCheck:SetChecked(db.autoWatch) end
+	UpdatePopup()
 end
 
 -- Gold / silver / copper input ---------------------------------------------
@@ -1766,6 +1806,7 @@ local function CreateUI()
 		})
 	end
 	ui.frame = f
+	f:HookScript("OnHide", function() UpdatePopup() end) -- closing the window also closes the popup
 	f:SetSize(380, 490)
 	f:SetFrameStrata("HIGH")
 	f:SetClampedToScreen(true)
@@ -1862,8 +1903,27 @@ local function CreateUI()
 
 	ui.queueText = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	ui.queueText:SetPoint("BOTTOMLEFT", 14, 78)
-	ui.queueText:SetWidth(350)
+	ui.queueText:SetWidth(240)
 	ui.queueText:SetJustifyH("LEFT")
+
+	local auto = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+	auto:SetSize(22, 22)
+	auto:SetPoint("BOTTOMRIGHT", -92, 73)
+	auto:SetScript("OnClick", function(self)
+		SetAutoWatch(self:GetChecked())
+	end)
+	auto:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:SetText("Auto-watch")
+		GameTooltip:AddLine("While this window is open, rescan all active orders about twice per second. "
+			.. "When a listing within an order shows up, a popup asks you to approve the purchase.", 1, 1, 1, true)
+		GameTooltip:Show()
+	end)
+	auto:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	local autoLabel = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	autoLabel:SetPoint("LEFT", auto, "RIGHT", 2, 0)
+	autoLabel:SetText("Auto-watch")
+	ui.autoCheck = auto
 
 	local scan = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
 	scan:SetSize(175, 22)
@@ -1900,6 +1960,142 @@ local function CreateUI()
 	UpdateSelectionText()
 end
 
+---------------------------------------------------------------------------
+-- Auto-watch: periodic rescans + approval popup
+---------------------------------------------------------------------------
+
+local function HasActiveOrder()
+	for _, o in ipairs(db.orders) do
+		if o.enabled and Remaining(o) > 0 then return true end
+	end
+	return false
+end
+
+local function AutoTick()
+	if not (ahOpen and db.autoWatch and ui.frame and ui.frame:IsShown()) then return end
+	if state.scanning or state.pending or state.quote or #state.queue > 0 then return end
+	if not HasActiveOrder() then return end
+	StartScan(false, true)
+end
+
+SetAutoWatch = function(on)
+	db.autoWatch = on and true or false
+	if db.autoWatch then
+		Status("Auto-watch on: scanning about twice per second.")
+		AutoTick()
+	else
+		Status("Auto-watch off.")
+	end
+	Refresh()
+end
+
+local function CreatePopup()
+	local ok, p = pcall(CreateFrame, "Frame", "BuyOrderPopup", UIParent, "BasicFrameTemplateWithInset")
+	if not ok then
+		p = CreateFrame("Frame", "BuyOrderPopup", UIParent, "BackdropTemplate")
+		p:SetBackdrop({
+			bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+			edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+			tile = true, tileSize = 32, edgeSize = 32,
+			insets = { left = 8, right = 8, top = 8, bottom = 8 },
+		})
+	end
+	p:SetSize(320, 150)
+	p:SetFrameStrata("DIALOG")
+	p:SetClampedToScreen(true)
+	p:SetMovable(true)
+	p:EnableMouse(true)
+	p:RegisterForDrag("LeftButton")
+	p:SetScript("OnDragStart", p.StartMoving)
+	p:SetScript("OnDragStop", p.StopMovingOrSizing)
+	p:Hide()
+	-- the template's close button turns auto-watch off
+	if p.CloseButton then
+		p.CloseButton:SetScript("OnClick", function() SetAutoWatch(false) end)
+	end
+
+	local title = p:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	title:SetPoint("TOP", 0, -5)
+	title:SetText("Buy Order: listing found")
+
+	p.icon = p:CreateTexture(nil, "ARTWORK")
+	p.icon:SetSize(36, 36)
+	p.icon:SetPoint("TOPLEFT", 16, -34)
+
+	p.name = p:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	p.name:SetPoint("TOPLEFT", p.icon, "TOPRIGHT", 8, 0)
+	p.name:SetWidth(250)
+	p.name:SetJustifyH("LEFT")
+	p.name:SetWordWrap(false)
+
+	p.detail = p:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	p.detail:SetPoint("TOPLEFT", p.name, "BOTTOMLEFT", 0, -4)
+	p.detail:SetWidth(250)
+	p.detail:SetJustifyH("LEFT")
+
+	p.buy = CreateFrame("Button", "BuyOrderPopupBuyButton", p, "UIPanelButtonTemplate")
+	p.buy:SetSize(186, 26)
+	p.buy:SetPoint("BOTTOMLEFT", POPUP_BUY_X, POPUP_BUY_Y)
+	p.buy:SetScript("OnClick", function()
+		-- the popup opens under the cursor: ignore a click that was meant for something else
+		if GetTime() < (p.armedAt or 0) then return end
+		BuyNext()
+	end)
+
+	p.skip = CreateFrame("Button", nil, p, "UIPanelButtonTemplate")
+	p.skip:SetSize(100, 26)
+	p.skip:SetPoint("BOTTOMRIGHT", -14, 14)
+	p.skip:SetText("Skip")
+	p.skip:SetScript("OnClick", SkipNext)
+
+	ui.popup = p
+	return p
+end
+
+UpdatePopup = function()
+	local a = state.queue[1]
+	local show = ahOpen and db.autoWatch and ui.frame and ui.frame:IsShown() and not state.scanning and a
+	if not show then
+		if ui.popup then ui.popup:Hide() end
+		return
+	end
+	local p = ui.popup or CreatePopup()
+	local qty = a.qty or 1
+	local total = (state.quote and state.quote.action == a) and state.quote.total or a.total
+	p.icon:SetTexture(ItemIcon(a.itemID))
+	p.name:SetText(string.format("%dx %s", qty, a.link or ItemName(a.itemID)))
+	local more = #state.queue - 1
+	p.detail:SetText(string.format("%s per unit, %s total\nBudget left: %s%s",
+		Money(total / qty), Money(total), Money(Remaining(a.order)),
+		more > 0 and string.format("\n%d more listing(s) queued", more) or ""))
+
+	if state.pending then
+		p.buy:SetText("Waiting for server …")
+		p.buy:Disable()
+		p.skip:Disable()
+	else
+		if a.kind == "commodity" and state.quote and state.quote.action == a then
+			p.buy:SetText("Confirm " .. Money(total))
+		elseif a.kind == "commodity" then
+			p.buy:SetText("Buy (get price)")
+		else
+			p.buy:SetText("Buy " .. Money(total))
+		end
+		p.buy:Enable()
+		p.skip:Enable()
+	end
+	if not p:IsShown() then
+		-- open with the Buy button centred under the mouse cursor
+		local scale = p:GetEffectiveScale()
+		local x, y = GetCursorPosition()
+		p:ClearAllPoints()
+		p:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT",
+			x / scale - POPUP_BUY_X - p.buy:GetWidth() / 2, y / scale - POPUP_BUY_Y - p.buy:GetHeight() / 2)
+		p.armedAt = GetTime() + POPUP_ARM_DELAY
+	end
+	p:Show()
+end
+
 local function ShowUI()
 	CreateUI()
 	local f = ui.frame
@@ -1925,7 +2121,9 @@ local function ResetState()
 	state.pending = nil
 	state.quote = nil
 	state.reserved = 0
+	state.auto = false
 	wipe(state.queue)
+	wipe(state.skipped)
 	ui.pendingBrowse = nil
 end
 
@@ -1937,6 +2135,7 @@ function handlers.ADDON_LOADED(name)
 	db = BuyOrderDB
 	db.orders = db.orders or {}
 	db.history = db.history or {}
+	if db.autoWatch == nil then db.autoWatch = true end
 end
 
 local function AutoObserve()
@@ -1954,11 +2153,19 @@ function handlers.AUCTION_HOUSE_SHOW()
 	if not ui.observeTicker then
 		ui.observeTicker = C_Timer.NewTicker(15 * 60, AutoObserve)
 	end
+	if not ui.autoTicker then
+		ui.autoTicker = C_Timer.NewTicker(AUTO_INTERVAL, AutoTick)
+	end
 end
 
 function handlers.AUCTION_HOUSE_CLOSED()
 	ahOpen = false
 	ResetState()
+	if ui.autoTicker then
+		ui.autoTicker:Cancel()
+		ui.autoTicker = nil
+	end
+	if ui.popup then ui.popup:Hide() end
 	if ui.frame then
 		ui.resultsFrame:Hide()
 		ui.frame:Hide()
@@ -2004,6 +2211,8 @@ SlashCmdList.BUYORDER = function(msg)
 		BuyNext()
 	elseif msg == "scan" then
 		StartScan()
+	elseif msg == "auto" then
+		SetAutoWatch(not db.autoWatch)
 	elseif ui.frame and ui.frame:IsShown() then
 		ui.frame:Hide()
 	else

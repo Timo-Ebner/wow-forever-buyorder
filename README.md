@@ -10,6 +10,7 @@
 |---|---|
 | 🛒 **Buy orders** | For each item you set a max price per unit (gold / silver / copper) and a total budget. The addon remembers how much it has spent and stops when the budget is used up. You can switch orders on and off, edit them and delete them. |
 | 🔎 **Item search by name** | Type part of a name. The addon searches the auction house and shows the matches to pick from, so you never need an item ID. Drag & drop and shift-click also work. |
+| 👁 **Auto-watch** | While the Buy Orders window is open, the addon rescans your active orders about twice per second (as fast as the auction house throttle allows). When a listing at or below your max price shows up, a popup shows the item, quantity, unit price and total. Click **Buy** to approve, or **Skip** to ignore that listing. |
 | ⚡ **Fast buying** | **Scan** builds a purchase queue: the cheapest listings first, within your price and budget, and never more than the gold you carry. You then press one button or key per purchase. Commodities (stackable goods) are bought in bulk: one press gets a price quote, a second press confirms it. If the price went up in the meantime, the purchase is skipped. |
 | 📊 **Analysis panel** | Market prices, a profit calculation that includes the 5 % auction house cut, a price comparison bar chart, a 14-day price trend and a **weekday × hour heatmap** showing when the item is cheapest (buy) and most expensive (sell). It names the best buy and sell windows. |
 | 🧮 **Calculator** | Handles money directly, e.g. `200 × 1g 50s`. One click copies the result into the price or budget field. |
@@ -17,7 +18,7 @@
 
 ### What the addon does *not* do
 
-Blizzard requires a real **click or key press for every auction purchase**. An addon is not allowed to buy on its own, and doing so would count as botting. Buy Order automates everything else: searching, filtering, sorting, budgeting and price checks. You only press the key. Bind **Buy next** to a key and keep pressing it. When the queue is empty, the next press starts a fresh scan.
+Blizzard requires a real **click or key press for every auction purchase**. An addon is not allowed to buy on its own, and doing so would count as botting. Buy Order automates everything else: searching, filtering, sorting, budgeting and price checks. You only press the key or click **Buy** in the auto-watch popup. Bind **Buy next** to a key and keep pressing it. When the queue is empty, the next press starts a fresh scan.
 
 ---
 
@@ -110,12 +111,19 @@ python3 tools/umbral_sync.py --item 2592              # add items by ID
 2. **Set the price and budget.** Enter the max price per unit and the total budget in gold / silver / copper. The info panel updates as you type. It shows the expected profit and a **recommended max price** that leaves a 15 % safety margin.
 3. **Save the order.** Click **Save order**.
 4. **Buy.** Press your key or the big button repeatedly: *Scan* → *Buy* / *Request price* → *Confirm* → … When the queue is empty, the next press scans again.
+5. **Or let it watch.** With **Auto-watch** ticked (the default), keep the window open. As soon as a matching listing appears, a popup asks you to approve it:
+   * **Buy**: buys the listing. For commodities, the first click gets a price quote and a second click on **Confirm** buys.
+   * **Skip**: ignores this listing. A skipped commodity is ignored for 60 seconds.
+   * **✕**: turns auto-watch off.
+
+   After each purchase the popup moves on to the next listing in the queue. When the queue is empty, watching resumes.
 
 | Slash command | Action |
 |---|---|
 | `/bo` or `/buyorder` | show or hide the window |
 | `/bo scan` | scan all active orders |
 | `/bo buy` | run the next purchase step |
+| `/bo auto` | turn auto-watch on or off |
 
 ### The analysis panel
 
@@ -148,6 +156,7 @@ Click an order, or select an item, to open it.
 
 ## Limitations
 
+* Auto-watch searches share the auction house's search results with the regular auction house window. While it is running, the regular window may briefly show the watched item's listings in place of your own search. Untick **Auto-watch** while you browse.
 * Each scan looks only at the first page of auction results. If there are many cheap listings, a second scan picks up the rest.
 * For gear with variants (item level or suffix), the item search may be incomplete.
 * New Umbral data appears in game only after `/reload` or a re-login, because WoW reads addon files only then.
